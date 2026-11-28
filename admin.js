@@ -15,7 +15,11 @@ const state = {
     vouchers: [],
     analytics: null,
     selectedCustomerIds: new Set(),
-    closedWeekdays: [],
+    weeklyHours: null, // null = not loaded (e.g. backend not updated yet)
+    specialHours: [],
+    specialWeekdays: [],
+    emailHealth: null,
+    emailHealthDays: 14,
     activeQuick: "today",
     // Phones default to the compact list; desktops to cards. An explicit
     // choice via the Cards/List toggle is remembered per device.
@@ -67,8 +71,6 @@ const els = {
     emergencyBlockToggle: document.getElementById("emergencyBlockToggle"),
 
     autoAcceptToggle: document.getElementById("autoAcceptToggle"),
-    openingTimeInput: document.getElementById("openingTimeInput"),
-    closingTimeInput: document.getElementById("closingTimeInput"),
     slotIntervalInput: document.getElementById("slotIntervalInput"),
     minGuestsInput: document.getElementById("minGuestsInput"),
     maxGuestsInput: document.getElementById("maxGuestsInput"),
@@ -87,7 +89,22 @@ const els = {
     blockReasonInput: document.getElementById("blockReasonInput"),
     addBlockedSlotBtn: document.getElementById("addBlockedSlotBtn"),
     blockedSlotsList: document.getElementById("blockedSlotsList"),
-    closedWeekdaysGroup: document.getElementById("closedWeekdaysGroup"),
+
+    weeklyHoursEditor: document.getElementById("weeklyHoursEditor"),
+    saveOpeningHoursBtn: document.getElementById("saveOpeningHoursBtn"),
+    openingHoursSaveStatus: document.getElementById("openingHoursSaveStatus"),
+    specialStartInput: document.getElementById("specialStartInput"),
+    specialEndInput: document.getElementById("specialEndInput"),
+    specialWeekdaysGroup: document.getElementById("specialWeekdaysGroup"),
+    specialOpenTimeInput: document.getElementById("specialOpenTimeInput"),
+    specialCloseTimeInput: document.getElementById("specialCloseTimeInput"),
+    specialLastBookingInput: document.getElementById("specialLastBookingInput"),
+    specialNoteInput: document.getElementById("specialNoteInput"),
+    addSpecialHoursBtn: document.getElementById("addSpecialHoursBtn"),
+    specialHoursList: document.getElementById("specialHoursList"),
+
+    emailHealth: document.getElementById("emailHealth"),
+    emailHealthRange: document.getElementById("emailHealthRange"),
 
     voucherCodeInput: document.getElementById("voucherCodeInput"),
     generateVoucherCodeBtn: document.getElementById("generateVoucherCodeBtn"),
@@ -256,7 +273,15 @@ adminNavToggle.addEventListener("click", () => {
 
 // --- Data loading ---
 async function loadEverything() {
-    await Promise.all([loadBookings(), loadSettings(), loadBlockedSlots(), loadEmailLog(), loadVouchers(), loadAnalytics()]);
+    await Promise.all([
+        loadBookings(), loadSettings(), loadBlockedSlots(), loadEmailLog(), loadVouchers(), loadAnalytics(),
+        // These two are newer endpoints: a failure here shouldn't stop the rest of the panel loading.
+        loadOpeningHours().catch((err) => console.error("Could not load opening hours:", err)),
+        loadEmailHealth().catch((err) => console.error("Could not load email health:", err)),
+    ]);
+    renderWeeklyHours();
+    renderSpecialHours();
+    renderEmailHealth();
     renderOverview();
     renderBookings();
     renderCustomersTable();
@@ -324,6 +349,8 @@ const EMAIL_TYPE_LABELS = {
     confirmation: "Confirmation",
     cancellation: "Cancellation",
     admin_notification: "Admin Notification",
+    booking_update: "Booking Updated",
+    booking_received: "Request Received",
 };
 
 function renderEmailLog() {
@@ -335,12 +362,13 @@ function renderEmailLog() {
                 <div class="notification-text">
                     <strong>${EMAIL_TYPE_LABELS[e.email_type] || e.email_type}</strong> to ${escapeHtml(e.recipient)}
                     <span class="meta">${escapeHtml(e.subject)} ${e.booking_code ? `· ${e.booking_code}` : ""} · ${new Date(e.created_at).toLocaleString("en-GB")}</span>
+                    ${e.status === "failed" && e.error_message ? `<span class="email-error">${escapeHtml(e.error_message)}</span>` : ""}
                 </div>
                 <span class="email-status email-status-${e.status}">${e.status}</span>
             </div>`
               )
               .join("")
-        : `<p class="panel-empty">No automated emails have been triggered yet.</p>`;
+        : `<p class="panel-empty">No emails have been sent yet.</p>`;
 }
 
 // --- Customers (derived from the bookings already loaded, no extra request needed) ---
@@ -448,8 +476,6 @@ async function loadSettings() {
     const data = await apiFetch("/api/admin/settings");
     const s = data.settings;
     els.autoAcceptToggle.checked = s.auto_accept_bookings;
-    els.openingTimeInput.value = s.opening_time.slice(0, 5);
-    els.closingTimeInput.value = s.closing_time.slice(0, 5);
     els.slotIntervalInput.value = String(s.slot_interval_minutes);
     els.minGuestsInput.value = s.min_guests_per_booking;
     els.maxGuestsInput.value = s.max_guests_per_booking;
@@ -465,11 +491,6 @@ async function loadSettings() {
     els.feedbackEnabledToggle.checked = s.feedback_enabled;
     els.feedbackHoursInput.value = String(s.feedback_hours_after);
     els.feedbackLinkInput.value = s.feedback_link;
-
-    state.closedWeekdays = [...s.closed_weekdays];
-    document.querySelectorAll("#closedWeekdaysGroup .chip").forEach((chip) => {
-        chip.classList.toggle("active", state.closedWeekdays.includes(Number(chip.dataset.weekday)));
-    });
 }
 
 async function loadBlockedSlots() {
@@ -772,6 +793,9 @@ function openBookingModal(id) {
         ${b.notes ? `<div class="modal-row" style="display:block;"><span style="display:block; margin-bottom:6px;">Notes / Special Requests</span><strong style="font-weight:400;">${escapeHtml(b.notes)}</strong></div>` : ""}
         ${b.cancellation_reason ? `<div class="modal-row" style="display:block;"><span style="display:block; margin-bottom:6px;">Reason for Cancellation</span><strong style="font-weight:400;">${escapeHtml(b.cancellation_reason)}</strong></div>` : ""}
         <div class="modal-close">
+            ${b.status === "confirmed" || b.status === "pending"
+                ? `<button class="icon-btn" id="resendEmailBtn">Re-send ${b.status === "confirmed" ? "Confirmation" : "Request Received"} Email</button>`
+                : ""}
             <button class="icon-btn" id="editBookingBtn">Edit Booking</button>
             <button id="closeModalBtn">Close</button>
         </div>
@@ -781,6 +805,27 @@ function openBookingModal(id) {
         els.bookingModal.hidden = true;
     });
     document.getElementById("editBookingBtn").addEventListener("click", () => editBookingModal(id));
+    const resendBtn = document.getElementById("resendEmailBtn");
+    if (resendBtn) resendBtn.addEventListener("click", () => resendBookingEmail(id, resendBtn));
+}
+
+async function resendBookingEmail(id, btn) {
+    const b = state.bookings.find((x) => String(x.id) === String(id));
+    if (b && !confirm(`Re-send the booking email to ${b.email}?`)) return;
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Sending…";
+    try {
+        await apiFetch(`/api/admin/bookings/${id}/resend-confirmation`, { method: "POST" });
+        btn.textContent = "Sent ✓";
+        await Promise.all([loadEmailLog(), loadEmailHealth().catch(() => {})]);
+        renderEmailLog();
+        renderEmailHealth();
+    } catch (err) {
+        alert("Could not send the email: " + err.message);
+        btn.textContent = original;
+        btn.disabled = false;
+    }
 }
 
 function editBookingModal(id) {
@@ -866,15 +911,6 @@ els.quickFilters.addEventListener("click", (e) => {
 });
 
 // --- Settings ---
-els.closedWeekdaysGroup.addEventListener("click", (e) => {
-    const chip = e.target.closest(".chip");
-    if (!chip) return;
-    const day = Number(chip.dataset.weekday);
-    chip.classList.toggle("active");
-    state.closedWeekdays = chip.classList.contains("active")
-        ? [...new Set([...state.closedWeekdays, day])]
-        : state.closedWeekdays.filter((d) => d !== day);
-});
 
 els.saveSettingsBtn.addEventListener("click", async () => {
     try {
@@ -882,15 +918,12 @@ els.saveSettingsBtn.addEventListener("click", async () => {
             method: "PATCH",
             body: JSON.stringify({
                 autoAcceptBookings: els.autoAcceptToggle.checked,
-                openingTime: els.openingTimeInput.value,
-                closingTime: els.closingTimeInput.value,
                 slotIntervalMinutes: Number(els.slotIntervalInput.value),
                 minGuestsPerBooking: Number(els.minGuestsInput.value),
                 maxGuestsPerBooking: Number(els.maxGuestsInput.value),
                 maxCoversPerSlot: els.maxCoversInput.value === "" ? null : Number(els.maxCoversInput.value),
                 minAdvanceNoticeMinutes: Number(els.minAdvanceNoticeInput.value),
                 confirmationMessage: els.confirmationMessageInput.value,
-                closedWeekdays: state.closedWeekdays,
             }),
         });
         els.saveStatus.classList.add("show");
@@ -938,6 +971,285 @@ els.saveReminderSettingsBtn.addEventListener("click", async () => {
     } catch (err) {
         alert("Could not save reminder settings: " + err.message);
     }
+});
+
+// --- Opening hours (weekly) ---
+const WEEKDAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const HOURS_DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+
+async function loadOpeningHours() {
+    const data = await apiFetch("/api/admin/opening-hours");
+    state.weeklyHours = data.weeklyHours;
+    state.specialHours = data.specialHours;
+}
+
+function renderWeeklyHours() {
+    if (!state.weeklyHours) {
+        els.weeklyHoursEditor.innerHTML = `<p class="panel-empty">Opening hours couldn't be loaded. If the server was just updated, it may need restarting.</p>`;
+        els.saveOpeningHoursBtn.disabled = true;
+        return;
+    }
+    els.saveOpeningHoursBtn.disabled = false;
+    const byWeekday = new Map(state.weeklyHours.map((h) => [h.weekday, h]));
+    const timeField = (label, field, value, weekday) => `
+        <label class="time-field"><span class="mobile-label">${label}</span>
+            <input type="time" data-field="${field}" data-weekday="${weekday}" value="${value || ""}">
+        </label>`;
+
+    els.weeklyHoursEditor.innerHTML = `
+        <div class="hours-editor-row header">
+            <span>Day</span><span>Open?</span><span>Opens</span><span>Closes</span><span>Last booking</span>
+        </div>
+        ${HOURS_DISPLAY_ORDER.map((weekday) => {
+            const h = byWeekday.get(weekday) || { isOpen: false };
+            return `
+        <div class="hours-editor-row ${h.isOpen ? "" : "is-closed"}" data-weekday="${weekday}">
+            <span class="day-name">${WEEKDAY_FULL[weekday]}</span>
+            <label class="inline-check">
+                <span class="switch"><input type="checkbox" data-field="isOpen" data-weekday="${weekday}" ${h.isOpen ? "checked" : ""}><span class="switch-track"></span></span>
+                <span data-open-label>${h.isOpen ? "Open" : "Closed"}</span>
+            </label>
+            ${timeField("Opens", "openTime", h.openTime, weekday)}
+            ${timeField("Closes", "closeTime", h.closeTime, weekday)}
+            ${timeField("Last booking", "lastBookingTime", h.lastBookingTime, weekday)}
+        </div>`;
+        }).join("")}
+    `;
+}
+
+els.weeklyHoursEditor.addEventListener("change", (e) => {
+    if (e.target.dataset.field !== "isOpen") return;
+    const row = e.target.closest(".hours-editor-row");
+    row.classList.toggle("is-closed", !e.target.checked);
+    row.querySelector("[data-open-label]").textContent = e.target.checked ? "Open" : "Closed";
+});
+
+els.saveOpeningHoursBtn.addEventListener("click", async () => {
+    const value = (weekday, field) =>
+        els.weeklyHoursEditor.querySelector(`[data-weekday="${weekday}"][data-field="${field}"]`);
+    const weeklyHours = HOURS_DISPLAY_ORDER.map((weekday) => {
+        const isOpen = value(weekday, "isOpen").checked;
+        return {
+            weekday,
+            isOpen,
+            openTime: isOpen ? value(weekday, "openTime").value : null,
+            closeTime: isOpen ? value(weekday, "closeTime").value : null,
+            lastBookingTime: isOpen ? value(weekday, "lastBookingTime").value : null,
+        };
+    });
+    try {
+        const data = await apiFetch("/api/admin/opening-hours", {
+            method: "PUT",
+            body: JSON.stringify({ weeklyHours }),
+        });
+        state.weeklyHours = data.weeklyHours;
+        renderWeeklyHours();
+        els.openingHoursSaveStatus.classList.add("show");
+        setTimeout(() => els.openingHoursSaveStatus.classList.remove("show"), 2000);
+    } catch (err) {
+        alert("Could not save opening hours: " + err.message);
+    }
+});
+
+// --- Special dates (one-off hours) ---
+els.specialWeekdaysGroup.addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    chip.classList.toggle("active");
+    state.specialWeekdays = [...els.specialWeekdaysGroup.querySelectorAll(".chip.active")].map((c) => Number(c.dataset.weekday));
+});
+
+function specialIsOpen() {
+    return document.querySelector('input[name="specialOpen"]:checked').value === "open";
+}
+
+document.querySelectorAll('input[name="specialOpen"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+        const open = specialIsOpen();
+        [els.specialOpenTimeInput, els.specialCloseTimeInput, els.specialLastBookingInput].forEach((input) => {
+            input.disabled = !open;
+        });
+    });
+});
+
+els.addSpecialHoursBtn.addEventListener("click", async () => {
+    const startDate = els.specialStartInput.value;
+    const endDate = els.specialEndInput.value || startDate;
+    if (!startDate) {
+        alert("Please choose a date (and an end date for a range).");
+        return;
+    }
+    const isOpen = specialIsOpen();
+    const payload = {
+        startDate,
+        endDate,
+        weekdays: state.specialWeekdays,
+        isOpen,
+        openTime: isOpen ? els.specialOpenTimeInput.value : null,
+        closeTime: isOpen ? els.specialCloseTimeInput.value : null,
+        lastBookingTime: isOpen ? els.specialLastBookingInput.value : null,
+        note: els.specialNoteInput.value,
+    };
+    try {
+        const data = await apiFetch("/api/admin/special-hours", { method: "POST", body: JSON.stringify(payload) });
+        state.specialHours = data.specialHours;
+        renderSpecialHours();
+        els.specialStartInput.value = "";
+        els.specialEndInput.value = "";
+        els.specialNoteInput.value = "";
+        state.specialWeekdays = [];
+        els.specialWeekdaysGroup.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+
+        let message = `Special hours set for ${data.datesSet} date${data.datesSet === 1 ? "" : "s"}.`;
+        if (data.affectedBookings > 0) {
+            message += `\n\nNote: ${data.affectedBookings} existing booking${data.affectedBookings === 1 ? " is" : "s are"} outside these hours. ` +
+                "Those bookings are not changed or cancelled automatically, so please contact the guests.";
+        }
+        alert(message);
+    } catch (err) {
+        alert("Could not save special dates: " + err.message);
+    }
+});
+
+function renderSpecialHours() {
+    if (!state.weeklyHours) {
+        els.specialHoursList.innerHTML = "";
+        return;
+    }
+    els.specialHoursList.innerHTML = state.specialHours.length
+        ? state.specialHours
+              .map(
+                  (s) => `
+            <div class="blocked-slot-item">
+                <div>
+                    <div class="who">${formatDate(s.date)}
+                        <span class="special-tag ${s.isOpen ? "open" : "closed"}">${s.isOpen ? "Open" : "Closed"}</span>
+                    </div>
+                    <div class="when">${s.isOpen
+                        ? `${formatTime(s.openTime)} – ${formatTime(s.closeTime)} · last booking ${formatTime(s.lastBookingTime)}`
+                        : "Closed all day"}${s.note ? ` · ${escapeHtml(s.note)}` : ""}</div>
+                </div>
+                <button class="action-reject" data-remove-special="${s.id}">Remove</button>
+            </div>`
+              )
+              .join("")
+        : `<p class="panel-empty">No special dates coming up. Normal weekly hours apply.</p>`;
+}
+
+els.specialHoursList.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-remove-special]");
+    if (!btn) return;
+    try {
+        await apiFetch(`/api/admin/special-hours/${btn.dataset.removeSpecial}`, { method: "DELETE" });
+        await loadOpeningHours();
+        renderSpecialHours();
+    } catch (err) {
+        alert("Could not remove special date: " + err.message);
+    }
+});
+
+// --- Email delivery health ---
+async function loadEmailHealth() {
+    state.emailHealth = await apiFetch(`/api/admin/email-health?days=${state.emailHealthDays}`);
+}
+
+els.emailHealthRange.addEventListener("click", async (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    els.emailHealthRange.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+    state.emailHealthDays = Number(chip.dataset.days);
+    try {
+        await loadEmailHealth();
+    } catch (err) {
+        state.emailHealth = null;
+    }
+    renderEmailHealth();
+});
+
+function renderEmailHealth() {
+    const h = state.emailHealth;
+    if (!h) {
+        els.emailHealth.innerHTML = `<p class="panel-empty">Email delivery details couldn't be loaded. If the server was just updated, it may need restarting.</p>`;
+        return;
+    }
+
+    const count = (type, status) =>
+        h.byType.filter((r) => r.email_type === type && r.status === status).reduce((sum, r) => sum + r.count, 0);
+    const confirmationsSent = count("confirmation", "sent");
+    const confirmationsFailed = count("confirmation", "failed");
+    const missing = h.bookingsWithoutEmail.length;
+
+    let verdictClass = "ok";
+    let verdict = `All booking emails in the last ${h.days} days were sent.`;
+    if (!h.emailProviderConfigured) {
+        verdictClass = "bad";
+        verdict = "No email provider is configured on the server (RESEND_API_KEY missing), so no emails are being sent.";
+    } else if (missing > 2 || h.totals.failed > 2) {
+        verdictClass = "bad";
+        verdict = `${missing} booking${missing === 1 ? "" : "s"} in the last ${h.days} days ${missing === 1 ? "has" : "have"} no booking email sent, ` +
+            `and ${h.totals.failed} email${h.totals.failed === 1 ? "" : "s"} failed. Check the errors below. This needs fixing.`;
+    } else if (missing > 0 || h.totals.failed > 0) {
+        verdictClass = "warn";
+        verdict = `A small number of emails failed (${h.totals.failed}), and ${missing} booking${missing === 1 ? "" : "s"} ${missing === 1 ? "has" : "have"} no booking email sent. ` +
+            "You can re-send them below.";
+    }
+
+    const bookingRows = h.bookingsWithoutEmail
+        .map(
+            (b) => `
+        <div class="email-log-item">
+            <div class="notification-text">
+                <strong>${escapeHtml(b.name)}</strong> · ${b.booking_code} · ${escapeHtml(b.email)}
+                <span class="meta">${formatDate(b.booking_date)} at ${formatTime(b.booking_time)} · ${b.guests} guests · ${b.status} · booked ${new Date(b.created_at).toLocaleString("en-GB")}</span>
+                ${b.last_error ? `<span class="email-error">${escapeHtml(b.last_error)}</span>` : ""}
+            </div>
+            <div class="row-actions">
+                <button class="action-confirm" data-resend-booking="${b.id}">Re-send email</button>
+            </div>
+        </div>`
+        )
+        .join("");
+
+    const failureRows = h.failures
+        .map(
+            (e) => `
+        <div class="email-log-item">
+            <div class="notification-text">
+                <strong>${EMAIL_TYPE_LABELS[e.email_type] || e.email_type}</strong> to ${escapeHtml(e.recipient)}${e.booking_code ? ` · ${e.booking_code}` : ""}
+                <span class="meta">${new Date(e.created_at).toLocaleString("en-GB")} · tried ${e.attempts} time${e.attempts === 1 ? "" : "s"}</span>
+                ${e.error_message ? `<span class="email-error">${escapeHtml(e.error_message)}</span>` : ""}
+            </div>
+            <span class="email-status email-status-failed">failed</span>
+        </div>`
+        )
+        .join("");
+
+    els.emailHealth.innerHTML = `
+        <div class="email-health">
+            <div class="email-health-verdict ${verdictClass}">${verdict}</div>
+            <div class="email-health-summary">
+                <div class="stat-card"><div class="stat-value">${h.totals.sent}</div><div class="stat-label">Emails sent</div></div>
+                <div class="stat-card ${h.totals.failed ? "alert" : ""}"><div class="stat-value">${h.totals.failed}</div><div class="stat-label">Emails failed</div></div>
+                <div class="stat-card"><div class="stat-value">${confirmationsSent}</div><div class="stat-label">Confirmations sent</div></div>
+                <div class="stat-card ${confirmationsFailed ? "alert" : ""}"><div class="stat-value">${confirmationsFailed}</div><div class="stat-label">Confirmations failed</div></div>
+                <div class="stat-card ${missing ? "alert" : ""}"><div class="stat-value">${missing}</div><div class="stat-label">Bookings without email</div></div>
+            </div>
+            <h3>Bookings whose guest didn't get a booking email</h3>
+            ${bookingRows || `<p class="panel-empty">None. Every confirmed booking has had its confirmation email sent.</p>`}
+            <h3>Failed emails</h3>
+            ${failureRows || `<p class="panel-empty">No failed emails.</p>`}
+            <p class="settings-desc" style="margin-top:14px;">
+                "Sent" means our email provider (Resend) accepted the email. If a guest still says they got nothing, ask them
+                to check their spam/junk folder and that the email address on the booking is spelt correctly.
+            </p>
+        </div>
+    `;
+}
+
+els.emailHealth.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-resend-booking]");
+    if (!btn) return;
+    resendBookingEmail(btn.dataset.resendBooking, btn);
 });
 
 // --- Blocked slots ---

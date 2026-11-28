@@ -51,31 +51,50 @@ document.addEventListener("DOMContentLoaded", async function () {
         guestsSelect.appendChild(option);
     }
 
+    // Hours and blocked times for one date. The server works out that date's
+    // hours (weekly hours, or special hours such as an extra opening day
+    // before Christmas). Falls back to the general settings if it can't be reached.
+    async function loadDayAvailability(selectedDate) {
+        const [y, m, d] = selectedDate.split("-").map(Number);
+        const weekday = new Date(y, m - 1, d).getDay();
+        const day = {
+            isOpen: !closedWeekdays.includes(weekday),
+            closedMessage: `We're closed on ${WEEKDAY_NAMES[weekday]}s. Please choose another date.`,
+            openTime: openingTime,
+            lastBookingTime: closingTime,
+            blockedRanges: [],
+            wholeDayBlocked: false,
+        };
+        try {
+            const res = await fetch(`${API_BASE_URL}/availability?date=${encodeURIComponent(selectedDate)}`);
+            const data = await res.json();
+            if (data.success) {
+                day.blockedRanges = data.blockedRanges;
+                day.wholeDayBlocked = data.wholeDayBlocked;
+                if (typeof data.isOpen === "boolean") {
+                    day.isOpen = data.isOpen;
+                    day.closedMessage = data.closedMessage || day.closedMessage;
+                    day.openTime = data.openTime || openingTime;
+                    day.lastBookingTime = data.lastBookingTime || closingTime;
+                }
+            }
+        } catch (error) {
+            console.error("Could not load availability for this date.", error);
+        }
+        return day;
+    }
+
     // Rebuilds the time dropdown for a given date, marking times that are
     // blocked by the restaurant or too soon (minimum advance notice) as
     // disabled with a "(Not available)" label, instead of only finding out
     // after the guest tries to submit.
-    async function populateTimeOptions(selectedDate) {
+    function populateTimeOptions(selectedDate, day) {
         const previousValue = timeSelect.value;
         timeSelect.innerHTML = "";
 
-        let blockedRanges = [];
-        let wholeDayBlocked = false;
-        if (selectedDate) {
-            try {
-                const res = await fetch(`${API_BASE_URL}/availability?date=${encodeURIComponent(selectedDate)}`);
-                const data = await res.json();
-                if (data.success) {
-                    blockedRanges = data.blockedRanges;
-                    wholeDayBlocked = data.wholeDayBlocked;
-                }
-            } catch (error) {
-                console.error("Could not load availability for this date.", error);
-            }
-        }
-
-        const [openHour, openMinute] = openingTime.split(":").map(Number);
-        const [closeHour, closeMinute] = closingTime.split(":").map(Number);
+        const { blockedRanges, wholeDayBlocked } = day;
+        const [openHour, openMinute] = day.openTime.split(":").map(Number);
+        const [closeHour, closeMinute] = day.lastBookingTime.split(":").map(Number);
         let minutes = openHour * 60 + openMinute;
         const closeMinutes = closeHour * 60 + closeMinute;
 
@@ -123,17 +142,20 @@ document.addEventListener("DOMContentLoaded", async function () {
     // availability for the newly selected date either way.
     async function handleDateChange() {
         if (!dateInput.value) return;
-        const [y, m, d] = dateInput.value.split("-").map(Number);
-        const weekday = new Date(y, m - 1, d).getDay();
-        const isClosed = closedWeekdays.includes(weekday);
+        const selectedDate = dateInput.value;
+        const day = await loadDayAvailability(selectedDate);
+        if (dateInput.value !== selectedDate) return; // guest picked another date meanwhile
 
+        const isClosed = !day.isOpen;
         dateError.hidden = !isClosed;
-        dateError.textContent = isClosed ? `We're closed on ${WEEKDAY_NAMES[weekday]}s. Please choose another date.` : "";
+        dateError.textContent = isClosed ? day.closedMessage : "";
         timeSelect.disabled = isClosed;
         submitBtn.disabled = isClosed;
 
-        if (!isClosed) {
-            await populateTimeOptions(dateInput.value);
+        if (isClosed) {
+            timeSelect.innerHTML = "";
+        } else {
+            populateTimeOptions(selectedDate, day);
         }
     }
 

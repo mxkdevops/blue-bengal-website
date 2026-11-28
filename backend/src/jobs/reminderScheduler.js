@@ -1,18 +1,13 @@
 const pool = require("../db/pool");
-const { sendEmail } = require("../utils/emailSender");
+const { sendAndLogEmail } = require("../utils/emailSender");
 const { formatDate, formatTime } = require("../utils/formatters");
 const { emailLayout, detailsTable, button, frontendUrl } = require("../utils/emailTemplate");
 const { buildGoogleCalendarUrl } = require("../utils/calendarLink");
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000; // check every 5 minutes
 
-async function sendAndLog({ bookingId, emailType, recipient, subject, body, html }) {
-    const { status } = await sendEmail({ to: recipient, subject, body, html });
-    await pool.query(
-        `INSERT INTO email_log (booking_id, email_type, recipient, subject, body, status)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [bookingId, emailType, recipient, subject, body, status]
-    );
+function sendAndLog({ bookingId, emailType, recipient, subject, body, html }) {
+    return sendAndLogEmail({ bookingId, emailType, to: recipient, subject, body, html });
 }
 
 async function processReminders(settings) {

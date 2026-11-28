@@ -55,10 +55,47 @@ async function loadBookingSettings() {
     return bookingSettings;
 }
 
-function populateEditOptions(settings, currentTime, currentGuests) {
+// That date's opening hours from the server (weekly or special hours), falling
+// back to the general settings if the server is older or unreachable.
+async function loadDayHours(settings, date) {
+    const day = { isOpen: true, closedMessage: "", openTime: settings.openingTime, lastBookingTime: settings.closingTime };
+    if (!date) return day;
+    const [y, m, d] = date.split("-").map(Number);
+    const weekday = new Date(y, m - 1, d).getDay();
+    if ((settings.closedWeekdays || []).includes(weekday)) {
+        day.isOpen = false;
+        day.closedMessage = `We're closed on ${WEEKDAY_NAMES[weekday]}s. Please choose another date.`;
+    }
+    try {
+        const res = await fetch(`${API_BASE_URL}/availability?date=${encodeURIComponent(date)}`);
+        const data = await res.json();
+        if (data.success && typeof data.isOpen === "boolean") {
+            day.isOpen = data.isOpen;
+            day.closedMessage = data.closedMessage || "";
+            day.openTime = data.openTime || day.openTime;
+            day.lastBookingTime = data.lastBookingTime || day.lastBookingTime;
+        }
+    } catch (err) {
+        console.error("Could not load hours for this date.", err);
+    }
+    return day;
+}
+
+async function refreshEditTimes(settings, currentTime) {
+    const date = els.editDate.value;
+    const day = await loadDayHours(settings, date);
+    if (els.editDate.value !== date) return;
+    els.editError.hidden = day.isOpen;
+    els.editError.textContent = day.isOpen ? "" : day.closedMessage;
+    els.saveChangesBtn.disabled = !day.isOpen;
+    populateTimeSelect(settings, day, currentTime || els.editTime.value);
+}
+
+function populateTimeSelect(settings, day, currentTime) {
     els.editTime.innerHTML = "";
-    const [openHour, openMinute] = settings.openingTime.split(":").map(Number);
-    const [closeHour, closeMinute] = settings.closingTime.split(":").map(Number);
+    if (!day.isOpen) return;
+    const [openHour, openMinute] = day.openTime.split(":").map(Number);
+    const [closeHour, closeMinute] = day.lastBookingTime.split(":").map(Number);
     let minutes = openHour * 60 + openMinute;
     const closeMinutes = closeHour * 60 + closeMinute;
 
@@ -77,6 +114,10 @@ function populateEditOptions(settings, currentTime, currentGuests) {
 
         minutes += settings.slotIntervalMinutes;
     }
+}
+
+function populateEditOptions(settings, currentTime, currentGuests) {
+    refreshEditTimes(settings, currentTime);
 
     els.editGuests.innerHTML = "";
     for (let i = settings.minGuestsPerBooking; i <= settings.maxGuestsPerBooking; i++) {
@@ -212,6 +253,12 @@ els.confirmCancelBtn.addEventListener("click", async () => {
 els.searchAgainBtn.addEventListener("click", () => {
     els.detailsCard.hidden = true;
     els.lookupCard.hidden = false;
+});
+
+// Changing the date refreshes the times for that day's opening hours.
+els.editDate.addEventListener("change", async () => {
+    const settings = await loadBookingSettings();
+    refreshEditTimes(settings);
 });
 
 // Pre-fill the booking code if arriving from an email link (?code=BB-XXXXXX)

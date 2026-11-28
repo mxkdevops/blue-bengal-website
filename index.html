@@ -73,7 +73,7 @@
                 <thead>
                     <tr><th>Day</th><th>Hours</th></tr>
                 </thead>
-                <tbody>
+                <tbody id="hoursTableBody">
                     <tr><td>Monday</td><td>05:30pm - 09:30pm</td></tr>
                     <tr><td>Tuesday</td><td>Closed</td></tr>
                     <tr><td>Wednesday</td><td>05:30pm - 09:30pm</td></tr>
@@ -83,6 +83,10 @@
                     <tr><td>Sunday</td><td>05:30pm - 09:30pm</td></tr>
                 </tbody>
             </table>
+            <div class="special-hours" id="specialHours" hidden>
+                <h3>Special opening hours</h3>
+                <ul></ul>
+            </div>
             <p class="hours-note">* Last orders are taken 30 minutes before closing.</p>
         </div>
     </section>
@@ -398,6 +402,7 @@
             gallery.scrollBy({ left: -scrollAmount, behavior: "smooth" });
         });
     </script>
+    <script src="opening-hours.js"></script>
     <script src="analytics.js"></script>
 </body>
 </html>

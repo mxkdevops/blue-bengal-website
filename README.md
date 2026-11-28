@@ -41,7 +41,7 @@ The booking system went live on **5 July 2026**, replacing Resmio.
 
 ### Guest features
 - Online booking with live slot availability (unavailable times are shown up front).
-- Branded confirmation email, with an "Add to Google Calendar" link and the guest's booking note.
+- Branded confirmation email, with an "Add to Google Calendar" link and the guest's booking note. When bookings need manual review, the guest gets a "request received" email straight away, then the confirmation once staff accept.
 - Guests can cancel (and give a reason) or modify their own booking via [manage-booking.html](manage-booking.html).
 - Automatic reminder emails before the visit and feedback emails after it (feedback goes to Google reviews).
 - Marketing consent checkbox, a [Privacy Policy](privacy-policy.html) page and an [unsubscribe](unsubscribe.html) page.
@@ -52,18 +52,22 @@ Staff sign in with the admin API key. Tabs:
 - **Bookings:** filter by date (Today / Tomorrow / Week), accept, decline, edit or cancel. When admin edits a booking, the customer gets an updated-booking email.
 - **Vouchers:** create vouchers and send them to customers.
 - **Analytics:** page views and bookings for the last 30 days (self-hosted, cookie-free, via [analytics.js](analytics.js)).
-- **Settings:** auto-accept or manual review, slot capacity, blocked days or slots (emergency close), new-booking notification emails (with one-click accept or decline), reminder and feedback emails.
+- **Settings:** auto-accept or manual review, slot capacity, **opening hours per weekday** (open/closed, opening, closing and last booking time), **special dates** (e.g. open on Tuesdays before Christmas, or closed on Boxing Day, set for a date range and optionally only on certain weekdays), blocked days or slots (emergency close), new-booking notification emails (with one-click accept or decline), reminder and feedback emails.
+- **Notifications:** pending bookings, an **Email Delivery** check (sent and failed counts, failed emails with the error, confirmed bookings whose guest got no confirmation, with a re-send button) and the full email log.
+
+The home page Opening Hours table is filled from the same opening hours ([opening-hours.js](opening-hours.js), `GET /opening-hours`) and lists special dates for the next 60 days, so changing hours in the admin panel updates the website and booking times together.
 
 ### Backend ([backend/](backend/))
 - Node.js + Express, raw `pg` (no ORM). Entry point: [backend/src/server.js](backend/src/server.js).
 - Routes: [bookings.js](backend/src/routes/bookings.js) (guest), [admin.js](backend/src/routes/admin.js) and [adminReview.js](backend/src/routes/adminReview.js) (admin), [vouchers.js](backend/src/routes/vouchers.js).
 - Scheduled reminders and feedback: [reminderScheduler.js](backend/src/jobs/reminderScheduler.js).
-- Emails are sent through **Resend**: [emailSender.js](backend/src/utils/emailSender.js) and the `send*Email.js` helpers.
+- Emails are sent through **Resend**: [emailSender.js](backend/src/utils/emailSender.js) and the `send*Email.js` helpers. Network errors, timeouts, rate limits and Resend 5xx errors are retried up to 3 times; every email's outcome (and any error) is stored in `email_log`.
+- Opening hours: [openingHours.js](backend/src/utils/openingHours.js) works out a date's hours (special date if set, otherwise the weekly hours) and is used by [checkAvailability.js](backend/src/utils/checkAvailability.js) for every booking and change.
 - Health check: `GET /health` returns `{"success":true,"status":"ok"}`.
 - API reference and local setup: [backend/README.md](backend/README.md).
 
 ### Database
-Postgres 16. Schema: [backend/src/db/schema.sql](backend/src/db/schema.sql). Tables: `customers`, `bookings`, `settings`, `blocked_slots`, `email_log`, `vouchers`, `page_views`.
+Postgres 16. Schema: [backend/src/db/schema.sql](backend/src/db/schema.sql). Tables: `customers`, `bookings`, `settings`, `opening_hours`, `special_hours`, `blocked_slots`, `email_log`, `vouchers`, `page_views`. (`settings.opening_time`, `closing_time` and `closed_weekdays` are no longer used for bookings; they are kept for older cached pages.)
 
 ## 3. Lightsail server
 

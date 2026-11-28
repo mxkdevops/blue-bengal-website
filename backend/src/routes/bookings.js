@@ -5,8 +5,10 @@ const { generateBookingCode } = require("../utils/bookingCode");
 const { checkAvailability } = require("../utils/checkAvailability");
 const { sendBookingConfirmationEmail } = require("../utils/sendConfirmationEmail");
 const { sendBookingUpdatedEmail } = require("../utils/sendBookingUpdatedEmail");
+const { sendBookingReceivedEmail } = require("../utils/sendBookingReceivedEmail");
+const { getWeeklyHours, getUpcomingSpecialHours, getHoursForDate } = require("../utils/openingHours");
 const { sendAdminNotificationEmail, generateActionToken } = require("../utils/sendAdminNotificationEmail");
-const { sendEmail } = require("../utils/emailSender");
+const { sendAndLogEmail } = require("../utils/emailSender");
 const { formatDate, formatTime } = require("../utils/formatters");
 const { emailLayout, detailsTable, button, frontendUrl } = require("../utils/emailTemplate");
 
@@ -58,23 +60,42 @@ function formatMinutes(minutes) {
 router.get("/booking-settings", async (req, res, next) => {
     try {
         const result = await pool.query(
-            `SELECT opening_time, closing_time, min_guests_per_booking, max_guests_per_booking,
-                    slot_interval_minutes, closed_weekdays, min_advance_notice_minutes
+            `SELECT min_guests_per_booking, max_guests_per_booking,
+                    slot_interval_minutes, min_advance_notice_minutes
              FROM settings WHERE id = 1`
         );
         const s = result.rows[0];
+        const weeklyHours = await getWeeklyHours(pool);
+        const openDays = weeklyHours.filter((d) => d.isOpen);
         res.json({
             success: true,
             settings: {
-                openingTime: s.opening_time.slice(0, 5),
-                closingTime: s.closing_time.slice(0, 5),
+                // openingTime/closingTime/closedWeekdays are the widest weekly window, kept for
+                // pages cached from before per-day hours. New pages use weeklyHours and /availability.
+                openingTime: openDays.length ? openDays.map((d) => d.openTime).sort()[0] : "17:30",
+                closingTime: openDays.length ? openDays.map((d) => d.lastBookingTime).sort().at(-1) : "21:00",
+                closedWeekdays: weeklyHours.filter((d) => !d.isOpen).map((d) => d.weekday),
+                weeklyHours,
                 minGuestsPerBooking: s.min_guests_per_booking,
                 maxGuestsPerBooking: s.max_guests_per_booking,
                 slotIntervalMinutes: s.slot_interval_minutes,
-                closedWeekdays: s.closed_weekdays,
                 minAdvanceNoticeMinutes: s.min_advance_notice_minutes,
             },
         });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// GET /opening-hours - weekly hours plus upcoming special dates (next 60 days),
+// used to render the Opening Hours section on the home page.
+router.get("/opening-hours", async (req, res, next) => {
+    try {
+        const [weeklyHours, specialHours] = await Promise.all([
+            getWeeklyHours(pool),
+            getUpcomingSpecialHours(pool, 60),
+        ]);
+        res.json({ success: true, weeklyHours, specialHours });
     } catch (err) {
         next(err);
     }
@@ -90,17 +111,27 @@ router.get("/availability", async (req, res, next) => {
             return res.status(400).json({ success: false, message: "A valid date (YYYY-MM-DD) is required." });
         }
 
-        const result = await pool.query(
-            "SELECT start_time, end_time FROM blocked_slots WHERE block_date = $1",
-            [date]
-        );
+        const [result, hours] = await Promise.all([
+            pool.query("SELECT start_time, end_time FROM blocked_slots WHERE block_date = $1", [date]),
+            getHoursForDate(pool, date),
+        ]);
 
         const wholeDayBlocked = result.rows.some((r) => r.start_time === null);
         const blockedRanges = wholeDayBlocked
             ? []
             : result.rows.map((r) => ({ startTime: r.start_time.slice(0, 5), endTime: r.end_time.slice(0, 5) }));
 
-        res.json({ success: true, wholeDayBlocked, blockedRanges });
+        res.json({
+            success: true,
+            // That date's hours (weekly, or special hours if set for this date).
+            isOpen: hours.isOpen,
+            closedMessage: hours.closedMessage || null,
+            openTime: hours.openTime,
+            lastBookingTime: hours.lastBookingTime,
+            note: hours.note,
+            wholeDayBlocked,
+            blockedRanges,
+        });
     } catch (err) {
         next(err);
     }
@@ -127,8 +158,8 @@ router.post("/create-booking", async (req, res, next) => {
 
         const settingsResult = await client.query(
             `SELECT auto_accept_bookings, max_guests_per_booking, min_guests_per_booking,
-                    opening_time, closing_time, min_advance_notice_minutes, slot_interval_minutes,
-                    confirmation_message, closed_weekdays, max_covers_per_slot
+                    min_advance_notice_minutes, slot_interval_minutes,
+                    confirmation_message, max_covers_per_slot
              FROM settings WHERE id = 1`
         );
         const settings = settingsResult.rows[0];
@@ -218,6 +249,10 @@ router.post("/create-booking", async (req, res, next) => {
             sendBookingConfirmationEmail(booking.id).catch((err) =>
                 console.error("Failed to send booking confirmation email:", err)
             );
+        } else {
+            sendBookingReceivedEmail(booking.id).catch((err) =>
+                console.error("Failed to send booking-received email:", err)
+            );
         }
 
         sendAdminNotificationEmail(booking.id).catch((err) =>
@@ -278,8 +313,8 @@ router.patch("/booking/:code", async (req, res, next) => {
         const guests = Number.isInteger(req.body.guests) && req.body.guests > 0 ? req.body.guests : booking.guests;
 
         const settingsResult = await client.query(
-            `SELECT max_guests_per_booking, min_guests_per_booking, opening_time, closing_time,
-                    min_advance_notice_minutes, slot_interval_minutes, closed_weekdays, max_covers_per_slot
+            `SELECT max_guests_per_booking, min_guests_per_booking,
+                    min_advance_notice_minutes, slot_interval_minutes, max_covers_per_slot
              FROM settings WHERE id = 1`
         );
         const settings = settingsResult.rows[0];
@@ -386,14 +421,7 @@ router.post("/booking/:code/cancel", async (req, res, next) => {
                 <p style="margin:20px 0 0; font-size:13px; color:#6b5a4e; text-align:center;">We hope to welcome you another time!</p>
             `,
         });
-        sendEmail({ to: booking.email, subject, body, html })
-            .then(({ status }) =>
-                pool.query(
-                    `INSERT INTO email_log (booking_id, email_type, recipient, subject, body, status)
-                     VALUES ($1, 'cancellation', $2, $3, $4, $5)`,
-                    [updated.id, booking.email, subject, body, status]
-                )
-            )
+        sendAndLogEmail({ bookingId: updated.id, emailType: "cancellation", to: booking.email, subject, body, html })
             .catch((err) => console.error("Failed to send booking-cancelled email:", err));
     } catch (err) {
         next(err);

@@ -1,5 +1,5 @@
 const pool = require("../db/pool");
-const { sendEmail } = require("./emailSender");
+const { sendAndLogEmail } = require("./emailSender");
 const { formatDate, formatTime } = require("./formatters");
 const { emailLayout, detailsTable, button, frontendUrl, escapeHtml } = require("./emailTemplate");
 const { buildGoogleCalendarUrl } = require("./calendarLink");
@@ -57,12 +57,7 @@ async function sendBookingConfirmationEmail(bookingId) {
         `,
     });
 
-    const { status } = await sendEmail({ to: b.email, subject, body, html });
-    await pool.query(
-        `INSERT INTO email_log (booking_id, email_type, recipient, subject, body, status)
-         VALUES ($1, 'confirmation', $2, $3, $4, $5)`,
-        [bookingId, b.email, subject, body, status]
-    );
+    return sendAndLogEmail({ bookingId, emailType: "confirmation", to: b.email, subject, body, html });
 }
 
 module.exports = { sendBookingConfirmationEmail };

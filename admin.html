@@ -323,17 +323,9 @@
                     </div>
                     <div class="settings-row">
                         <div>
-                            <div class="settings-label">Opening time</div>
-                            <div class="settings-desc">Earliest time guests can book.</div>
+                            <div class="settings-label">Opening hours</div>
+                            <div class="settings-desc">Set per day in <strong>Opening Hours</strong> below, with one-off changes (e.g. Christmas) under <strong>Special Dates</strong>.</div>
                         </div>
-                        <input type="time" class="settings-number" id="openingTimeInput" style="width:130px;">
-                    </div>
-                    <div class="settings-row">
-                        <div>
-                            <div class="settings-label">Closing time</div>
-                            <div class="settings-desc">Latest time guests can book.</div>
-                        </div>
-                        <input type="time" class="settings-number" id="closingTimeInput" style="width:130px;">
                     </div>
                     <div class="settings-row">
                         <div>
@@ -384,21 +376,6 @@
                     </div>
                     <div class="settings-row" style="flex-direction:column; align-items:stretch;">
                         <div style="margin-bottom:10px;">
-                            <div class="settings-label">Weekly closed days</div>
-                            <div class="settings-desc">Days that are always closed to booking, every week (e.g. closed every Tuesday).</div>
-                        </div>
-                        <div class="quick-filters" id="closedWeekdaysGroup">
-                            <button type="button" class="chip" data-weekday="0">Sun</button>
-                            <button type="button" class="chip" data-weekday="1">Mon</button>
-                            <button type="button" class="chip" data-weekday="2">Tue</button>
-                            <button type="button" class="chip" data-weekday="3">Wed</button>
-                            <button type="button" class="chip" data-weekday="4">Thu</button>
-                            <button type="button" class="chip" data-weekday="5">Fri</button>
-                            <button type="button" class="chip" data-weekday="6">Sat</button>
-                        </div>
-                    </div>
-                    <div class="settings-row" style="flex-direction:column; align-items:stretch;">
-                        <div style="margin-bottom:10px;">
                             <div class="settings-label">Confirmation message</div>
                             <div class="settings-desc">Shown to guests on the confirmation page after they book.</div>
                         </div>
@@ -408,6 +385,60 @@
                         <button class="btn btn-gold" id="saveSettingsBtn">Save Settings</button>
                         <span class="save-status" id="saveStatus">Saved ✓</span>
                     </div>
+                </div>
+
+                <div class="panel">
+                    <h2>Opening Hours</h2>
+                    <p class="section-subtitle" style="margin-bottom:16px;">
+                        Your normal week. These hours show on the website's Opening Hours section and control which
+                        times guests can book. Guests can book from opening time up to the last booking time.
+                    </p>
+                    <div class="hours-editor" id="weeklyHoursEditor"></div>
+                    <div class="settings-save-row">
+                        <button class="btn btn-gold" id="saveOpeningHoursBtn">Save Opening Hours</button>
+                        <span class="save-status" id="openingHoursSaveStatus">Saved ✓</span>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <h2>Special Dates</h2>
+                    <p class="section-subtitle" style="margin-bottom:16px;">
+                        Change the hours for particular dates, e.g. open on Tuesdays in the run-up to Christmas, longer hours on
+                        New Year's Eve, or closed on Boxing Day. Special dates replace the normal hours for that day, on the website
+                        and for bookings. Remove one to go back to the normal hours.
+                    </p>
+                    <div class="special-form">
+                        <div class="special-form-row">
+                            <label>From <input type="date" id="specialStartInput"></label>
+                            <label>To <input type="date" id="specialEndInput"></label>
+                            <span class="settings-desc">Leave "To" empty for a single date.</span>
+                        </div>
+                        <div class="special-form-row">
+                            <span class="settings-label" style="font-size:0.9rem;">Only on:</span>
+                            <div class="quick-filters" id="specialWeekdaysGroup">
+                                <button type="button" class="chip" data-weekday="1">Mon</button>
+                                <button type="button" class="chip" data-weekday="2">Tue</button>
+                                <button type="button" class="chip" data-weekday="3">Wed</button>
+                                <button type="button" class="chip" data-weekday="4">Thu</button>
+                                <button type="button" class="chip" data-weekday="5">Fri</button>
+                                <button type="button" class="chip" data-weekday="6">Sat</button>
+                                <button type="button" class="chip" data-weekday="0">Sun</button>
+                            </div>
+                            <span class="settings-desc">None selected = every day in the range.</span>
+                        </div>
+                        <div class="special-form-row">
+                            <label class="inline-check"><input type="radio" name="specialOpen" value="open" checked> Open</label>
+                            <label class="inline-check"><input type="radio" name="specialOpen" value="closed"> Closed</label>
+                            <label>Opens <input type="time" id="specialOpenTimeInput" value="17:30"></label>
+                            <label>Closes <input type="time" id="specialCloseTimeInput" value="21:30"></label>
+                            <label>Last booking <input type="time" id="specialLastBookingInput" value="21:00"></label>
+                        </div>
+                        <div class="special-form-row">
+                            <input type="text" id="specialNoteInput" maxlength="255" placeholder="Note shown on the website (optional), e.g. Christmas opening" style="flex:1; min-width:220px;">
+                            <button class="btn btn-gold" id="addSpecialHoursBtn">Add Special Dates</button>
+                        </div>
+                    </div>
+                    <div id="specialHoursList"></div>
                 </div>
 
                 <div class="panel">
@@ -442,8 +473,7 @@
                 <div class="panel">
                     <h2>Reminders &amp; Feedback Emails</h2>
                     <p class="section-subtitle" style="margin-bottom:16px;">
-                        Email sending isn't fully wired up yet (no provider configured) — triggered emails are logged in the
-                        Notifications tab so you can verify timing before real sending is switched on.
+                        Every email sent is listed in the Notifications tab, with any that failed.
                     </p>
                     <div class="settings-row">
                         <div>
@@ -508,7 +538,7 @@
 
                 <div class="panel">
                     <h2>Blocked Time Slots</h2>
-                    <p class="section-subtitle" style="margin-bottom:16px;">Close specific dates/times to booking — for private events, holidays, or maintenance.</p>
+                    <p class="section-subtitle" style="margin-bottom:16px;">Stop online bookings for a date or time range (private events, emergencies), without changing the hours shown on the website. To change opening hours for a date, use Special Dates above.</p>
                     <div class="filters-bar">
                         <input type="date" id="blockDateInput">
                         <label style="display:flex; align-items:center; gap:6px; font-size:0.9rem; font-weight:600;">
@@ -526,18 +556,32 @@
             <!-- Notifications tab -->
             <section class="admin-tab" id="tab-notifications" hidden>
                 <div class="panel">
+                    <h2>Email Delivery</h2>
+                    <p class="section-subtitle" style="margin-bottom:16px;">
+                        Checks whether guests are getting their booking emails. Failed emails are retried automatically a few
+                        times; anything that still failed is listed here so you can re-send it.
+                    </p>
+                    <div class="quick-filters" id="emailHealthRange" style="margin-bottom:14px;">
+                        <button type="button" class="chip" data-days="7">Last 7 days</button>
+                        <button type="button" class="chip active" data-days="14">Last 14 days</button>
+                        <button type="button" class="chip" data-days="30">Last 30 days</button>
+                    </div>
+                    <div id="emailHealth"><p class="panel-empty">Loading…</p></div>
+                </div>
+
+                <div class="panel">
                     <h2>Activity &amp; Alerts</h2>
                     <p class="section-subtitle" style="margin-bottom:16px;">
-                        These are in-app alerts generated from booking activity — email/SMS notifications to guests aren't wired up yet.
+                        Booking requests waiting for you to confirm or reject.
                     </p>
                     <div id="notificationsList"></div>
                 </div>
 
                 <div class="panel">
-                    <h2>Automated Email Log</h2>
+                    <h2>Email Log</h2>
                     <p class="section-subtitle" style="margin-bottom:16px;">
-                        Reminder and feedback emails triggered by the scheduler. Status "stub" means it was logged but not
-                        actually delivered (no email provider configured yet).
+                        The last 100 emails sent (confirmations, reminders, feedback, vouchers and more). "Sent" means our email
+                        provider accepted it; "failed" means it was not sent; "stub" means no email provider was configured.
                     </p>
                     <div id="emailLogList"></div>
                 </div>

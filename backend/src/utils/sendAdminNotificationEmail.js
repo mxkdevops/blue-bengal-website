@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const pool = require("../db/pool");
-const { sendEmail } = require("./emailSender");
+const { sendAndLogEmail } = require("./emailSender");
 const { formatDate, formatTime } = require("./formatters");
 const { emailLayout, detailsTable, button, apiUrl, escapeHtml } = require("./emailTemplate");
 
@@ -58,12 +58,9 @@ async function sendAdminNotificationEmail(bookingId) {
         `,
     });
 
-    const { status } = await sendEmail({ to: settings.admin_notification_email, subject, body, html });
-    await pool.query(
-        `INSERT INTO email_log (booking_id, email_type, recipient, subject, body, status)
-         VALUES ($1, 'admin_notification', $2, $3, $4, $5)`,
-        [bookingId, settings.admin_notification_email, subject, body, status]
-    );
+    return sendAndLogEmail({
+        bookingId, emailType: "admin_notification", to: settings.admin_notification_email, subject, body, html,
+    });
 }
 
 module.exports = { sendAdminNotificationEmail, generateActionToken };

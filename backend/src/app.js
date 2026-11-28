@@ -40,7 +40,7 @@ app.use(
     })
 );
 app.use(
-    ["/availability", "/booking-settings", "/track-pageview", "/unsubscribe"],
+    ["/availability", "/booking-settings", "/opening-hours", "/track-pageview", "/unsubscribe"],
     rateLimit({ windowMs: 60 * 1000, max: 120, message: "Too many requests. Please slow down." })
 );
 app.use(

@@ -4,6 +4,8 @@ const adminAuth = require("../middleware/adminAuth");
 const { checkAvailability } = require("../utils/checkAvailability");
 const { sendBookingConfirmationEmail } = require("../utils/sendConfirmationEmail");
 const { sendBookingUpdatedEmail } = require("../utils/sendBookingUpdatedEmail");
+const { sendBookingReceivedEmail } = require("../utils/sendBookingReceivedEmail");
+const { getWeeklyHours, getUpcomingSpecialHours } = require("../utils/openingHours");
 
 const router = express.Router();
 router.use(adminAuth);
@@ -122,8 +124,8 @@ router.patch("/bookings/:id", async (req, res, next) => {
         const guests = Number.isInteger(req.body.guests) && req.body.guests > 0 ? req.body.guests : existing.guests;
 
         const settingsResult = await client.query(
-            `SELECT max_guests_per_booking, min_guests_per_booking, opening_time, closing_time,
-                    slot_interval_minutes, closed_weekdays, max_covers_per_slot
+            `SELECT max_guests_per_booking, min_guests_per_booking,
+                    slot_interval_minutes, max_covers_per_slot
              FROM settings WHERE id = 1`
         );
         const settings = settingsResult.rows[0];
@@ -163,13 +165,12 @@ const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_SLOT_INTERVALS = [15, 30, 45, 60];
 
-const VALID_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Opening hours live in opening_hours / special_hours now (see /opening-hours below).
 const SETTINGS_COLUMNS = `auto_accept_bookings, max_guests_per_booking, min_guests_per_booking,
-    opening_time, closing_time, min_advance_notice_minutes, slot_interval_minutes,
-    confirmation_message, closed_weekdays, max_covers_per_slot,
+    min_advance_notice_minutes, slot_interval_minutes,
+    confirmation_message, max_covers_per_slot,
     reminder_enabled, reminder_hours_before, feedback_enabled, feedback_hours_after, feedback_link,
     admin_notification_enabled, admin_notification_email,
     updated_at`;
@@ -191,12 +192,9 @@ router.patch("/settings", async (req, res, next) => {
             autoAcceptBookings,
             maxGuestsPerBooking,
             minGuestsPerBooking,
-            openingTime,
-            closingTime,
             minAdvanceNoticeMinutes,
             slotIntervalMinutes,
             confirmationMessage,
-            closedWeekdays,
             maxCoversPerSlot,
             reminderEnabled,
             reminderHoursBefore,
@@ -221,14 +219,6 @@ router.patch("/settings", async (req, res, next) => {
             params.push(minGuestsPerBooking);
             updates.push(`min_guests_per_booking = $${params.length}`);
         }
-        if (typeof openingTime === "string" && TIME_RE.test(openingTime)) {
-            params.push(openingTime);
-            updates.push(`opening_time = $${params.length}`);
-        }
-        if (typeof closingTime === "string" && TIME_RE.test(closingTime)) {
-            params.push(closingTime);
-            updates.push(`closing_time = $${params.length}`);
-        }
         if (Number.isInteger(minAdvanceNoticeMinutes) && minAdvanceNoticeMinutes >= 0) {
             params.push(minAdvanceNoticeMinutes);
             updates.push(`min_advance_notice_minutes = $${params.length}`);
@@ -240,10 +230,6 @@ router.patch("/settings", async (req, res, next) => {
         if (typeof confirmationMessage === "string" && confirmationMessage.trim()) {
             params.push(confirmationMessage.trim());
             updates.push(`confirmation_message = $${params.length}`);
-        }
-        if (Array.isArray(closedWeekdays) && closedWeekdays.every((d) => VALID_WEEKDAYS.includes(d))) {
-            params.push(closedWeekdays);
-            updates.push(`closed_weekdays = $${params.length}`);
         }
         if (maxCoversPerSlot === null) {
             updates.push("max_covers_per_slot = NULL");
@@ -285,13 +271,8 @@ router.patch("/settings", async (req, res, next) => {
         }
 
         const current = await pool.query(
-            "SELECT opening_time, closing_time, min_guests_per_booking, max_guests_per_booking FROM settings WHERE id = 1"
+            "SELECT min_guests_per_booking, max_guests_per_booking FROM settings WHERE id = 1"
         );
-        const nextOpening = openingTime && TIME_RE.test(openingTime) ? openingTime : current.rows[0].opening_time;
-        const nextClosing = closingTime && TIME_RE.test(closingTime) ? closingTime : current.rows[0].closing_time;
-        if (nextOpening >= nextClosing) {
-            return res.status(400).json({ success: false, message: "Opening time must be before closing time." });
-        }
         const nextMin = Number.isInteger(minGuestsPerBooking) && minGuestsPerBooking > 0
             ? minGuestsPerBooking : current.rows[0].min_guests_per_booking;
         const nextMax = Number.isInteger(maxGuestsPerBooking) && maxGuestsPerBooking > 0
@@ -373,11 +354,267 @@ router.delete("/blocked-slots/:id", async (req, res, next) => {
     }
 });
 
+// --- Opening hours ---
+
+const WEEKDAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// Validates one day's hours from the admin form. Returns an error string or null.
+function validateHours({ isOpen, openTime, closeTime, lastBookingTime }, label) {
+    if (typeof isOpen !== "boolean") return `${label}: choose open or closed.`;
+    if (!isOpen) return null;
+    if (![openTime, closeTime, lastBookingTime].every((t) => typeof t === "string" && TIME_RE.test(t))) {
+        return `${label}: opening, closing and last booking times are all required.`;
+    }
+    if (openTime >= closeTime) return `${label}: opening time must be before closing time.`;
+    if (lastBookingTime < openTime || lastBookingTime > closeTime) {
+        return `${label}: last booking time must be between opening and closing time.`;
+    }
+    return null;
+}
+
+// GET /api/admin/opening-hours - weekly hours + all special dates from today onwards
+router.get("/opening-hours", async (req, res, next) => {
+    try {
+        const [weeklyHours, specialHours] = await Promise.all([getWeeklyHours(pool), getUpcomingSpecialHours(pool)]);
+        res.json({ success: true, weeklyHours, specialHours });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// PUT /api/admin/opening-hours  { weeklyHours: [{ weekday, isOpen, openTime, closeTime, lastBookingTime } x7] }
+router.put("/opening-hours", async (req, res, next) => {
+    const { weeklyHours } = req.body;
+    if (!Array.isArray(weeklyHours) || weeklyHours.length !== 7
+        || !weeklyHours.every((d) => Number.isInteger(d.weekday) && d.weekday >= 0 && d.weekday <= 6)
+        || new Set(weeklyHours.map((d) => d.weekday)).size !== 7) {
+        return res.status(400).json({ success: false, message: "Hours for all seven days are required." });
+    }
+    for (const d of weeklyHours) {
+        const error = validateHours(d, WEEKDAY_LABELS[d.weekday]);
+        if (error) return res.status(400).json({ success: false, message: error });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN");
+        for (const d of weeklyHours) {
+            // Closed days keep their previous times, so re-opening the day restores them.
+            await client.query(
+                `INSERT INTO opening_hours (weekday, is_open, open_time, close_time, last_booking_time, updated_at)
+                 VALUES ($1, $2, COALESCE($3::time, '17:30'), COALESCE($4::time, '21:30'), COALESCE($5::time, '21:00'), now())
+                 ON CONFLICT (weekday) DO UPDATE SET
+                    is_open = EXCLUDED.is_open,
+                    open_time = COALESCE($3::time, opening_hours.open_time),
+                    close_time = COALESCE($4::time, opening_hours.close_time),
+                    last_booking_time = COALESCE($5::time, opening_hours.last_booking_time),
+                    updated_at = now()`,
+                [d.weekday, d.isOpen, d.isOpen ? d.openTime : null, d.isOpen ? d.closeTime : null, d.isOpen ? d.lastBookingTime : null]
+            );
+        }
+        // Keep the old column in step for any cached page still reading it.
+        await client.query(
+            "UPDATE settings SET closed_weekdays = $1, updated_at = now() WHERE id = 1",
+            [weeklyHours.filter((d) => !d.isOpen).map((d) => d.weekday)]
+        );
+        await client.query("COMMIT");
+        res.json({ success: true, weeklyHours: await getWeeklyHours(pool) });
+    } catch (err) {
+        await client.query("ROLLBACK");
+        next(err);
+    } finally {
+        client.release();
+    }
+});
+
+const MAX_SPECIAL_RANGE_DAYS = 120;
+
+// POST /api/admin/special-hours
+// { startDate, endDate?, weekdays?: [0-6], isOpen, openTime?, closeTime?, lastBookingTime?, note? }
+// Sets custom hours for every date from startDate to endDate (inclusive), optionally only
+// on the given weekdays, e.g. "open on Tuesdays 15–29 December, 5:30pm–9:30pm".
+// Replaces any special hours already set for those dates.
+router.post("/special-hours", async (req, res, next) => {
+    try {
+        const { startDate, endDate, weekdays, isOpen, openTime, closeTime, lastBookingTime, note } = req.body;
+        if (!DATE_RE.test(startDate || "")) {
+            return res.status(400).json({ success: false, message: "A valid start date is required." });
+        }
+        const end = endDate && DATE_RE.test(endDate) ? endDate : startDate;
+        if (end < startDate) {
+            return res.status(400).json({ success: false, message: "End date must be on or after the start date." });
+        }
+        const hoursError = validateHours({ isOpen, openTime, closeTime, lastBookingTime }, "Special hours");
+        if (hoursError) return res.status(400).json({ success: false, message: hoursError });
+
+        const weekdayFilter = Array.isArray(weekdays) && weekdays.length
+            ? weekdays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+            : null;
+
+        const [sy, sm, sd] = startDate.split("-").map(Number);
+        const [ey, em, ed] = end.split("-").map(Number);
+        const cursor = new Date(Date.UTC(sy, sm - 1, sd));
+        const last = new Date(Date.UTC(ey, em - 1, ed));
+        if ((last - cursor) / 86400000 + 1 > MAX_SPECIAL_RANGE_DAYS) {
+            return res.status(400).json({ success: false, message: `Please choose a range of ${MAX_SPECIAL_RANGE_DAYS} days or fewer.` });
+        }
+        const dates = [];
+        while (cursor <= last) {
+            if (!weekdayFilter || weekdayFilter.includes(cursor.getUTCDay())) {
+                dates.push(cursor.toISOString().slice(0, 10));
+            }
+            cursor.setUTCDate(cursor.getUTCDate() + 1);
+        }
+        if (dates.length === 0) {
+            return res.status(400).json({ success: false, message: "None of the dates in that range fall on the chosen days." });
+        }
+
+        const cleanNote = typeof note === "string" && note.trim() ? note.trim().slice(0, 255) : null;
+        await pool.query(
+            `INSERT INTO special_hours (special_date, is_open, open_time, close_time, last_booking_time, note)
+             SELECT d::date, $2, $3, $4, $5, $6 FROM unnest($1::text[]) AS d
+             ON CONFLICT (special_date) DO UPDATE SET
+                is_open = EXCLUDED.is_open, open_time = EXCLUDED.open_time, close_time = EXCLUDED.close_time,
+                last_booking_time = EXCLUDED.last_booking_time, note = EXCLUDED.note, created_at = now()`,
+            [dates, isOpen, isOpen ? openTime : null, isOpen ? closeTime : null, isOpen ? lastBookingTime : null, cleanNote]
+        );
+
+        // Existing bookings that now fall outside the hours, so staff know to contact those guests.
+        const affected = await pool.query(
+            `SELECT COUNT(*)::int AS count FROM bookings
+             WHERE booking_date = ANY($1::date[]) AND status IN ('pending', 'confirmed')
+               AND ($2::boolean = false OR booking_time < $3::time OR booking_time > $4::time)`,
+            [dates, isOpen, isOpen ? openTime : "00:00", isOpen ? lastBookingTime : "23:59"]
+        );
+
+        res.status(201).json({
+            success: true,
+            datesSet: dates.length,
+            affectedBookings: affected.rows[0].count,
+            specialHours: await getUpcomingSpecialHours(pool),
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// DELETE /api/admin/special-hours/:id - that date goes back to the normal weekly hours
+router.delete("/special-hours/:id", async (req, res, next) => {
+    try {
+        const result = await pool.query("DELETE FROM special_hours WHERE id = $1 RETURNING id", [req.params.id]);
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: "Special hours not found." });
+        }
+        res.json({ success: true });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// --- Email delivery health ---
+
+// GET /api/admin/email-health?days=14
+// Sent/failed counts by email type, recent failures, and active bookings whose guest
+// has no successfully sent email for their booking (confirmation, or "request received"
+// while pending).
+router.get("/email-health", async (req, res, next) => {
+    try {
+        const days = Math.min(Math.max(parseInt(req.query.days, 10) || 14, 1), 90);
+        const [byType, failures, missing] = await Promise.all([
+            pool.query(
+                `SELECT email_type, status, COUNT(*)::int AS count
+                 FROM email_log WHERE created_at >= now() - make_interval(days => $1)
+                 GROUP BY email_type, status ORDER BY email_type, status`,
+                [days]
+            ),
+            pool.query(
+                `SELECT e.id, e.email_type, e.recipient, e.subject, e.status, e.error_message, e.attempts,
+                        e.created_at, e.booking_id, b.booking_code, b.status AS booking_status
+                 FROM email_log e LEFT JOIN bookings b ON b.id = e.booking_id
+                 WHERE e.status = 'failed' AND e.created_at >= now() - make_interval(days => $1)
+                 ORDER BY e.created_at DESC LIMIT 100`,
+                [days]
+            ),
+            pool.query(
+                `SELECT b.id, b.booking_code, b.booking_date, b.booking_time, b.guests, b.status, b.created_at,
+                        c.name, c.email,
+                        (SELECT e.error_message FROM email_log e
+                          WHERE e.booking_id = b.id AND e.email_type IN ('confirmation', 'booking_received')
+                          ORDER BY e.created_at DESC LIMIT 1) AS last_error
+                 FROM bookings b JOIN customers c ON c.id = b.customer_id
+                 WHERE b.created_at >= now() - make_interval(days => $1)
+                   -- skip the last couple of minutes, while the email may still be sending/retrying
+                   AND b.updated_at < now() - interval '2 minutes'
+                   AND (
+                       -- confirmed, but no confirmation email ever went out
+                       (b.status = 'confirmed' AND NOT EXISTS (
+                           SELECT 1 FROM email_log e
+                           WHERE e.booking_id = b.id AND e.email_type = 'confirmation' AND e.status = 'sent'))
+                       OR
+                       -- pending, and the "request received" email was tried but never sent
+                       (b.status = 'pending'
+                        AND EXISTS (SELECT 1 FROM email_log e
+                                    WHERE e.booking_id = b.id AND e.email_type = 'booking_received' AND e.status = 'failed')
+                        AND NOT EXISTS (SELECT 1 FROM email_log e
+                                        WHERE e.booking_id = b.id AND e.email_type IN ('booking_received', 'confirmation')
+                                          AND e.status = 'sent'))
+                   )
+                 ORDER BY b.created_at DESC`,
+                [days]
+            ),
+        ]);
+
+        const totals = { sent: 0, failed: 0, stub: 0 };
+        for (const r of byType.rows) totals[r.status] = (totals[r.status] || 0) + r.count;
+
+        res.json({
+            success: true,
+            days,
+            emailProviderConfigured: Boolean(process.env.RESEND_API_KEY),
+            totals,
+            byType: byType.rows,
+            failures: failures.rows,
+            bookingsWithoutEmail: missing.rows,
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// POST /api/admin/bookings/:id/resend-confirmation - re-sends the confirmation email
+// (or the "request received" email if the booking is still pending).
+router.post("/bookings/:id/resend-confirmation", async (req, res, next) => {
+    try {
+        const existing = await pool.query("SELECT status FROM bookings WHERE id = $1", [req.params.id]);
+        if (existing.rows.length === 0) {
+            return res.status(404).json({ success: false, message: "Booking not found." });
+        }
+        const { status } = existing.rows[0];
+        if (status !== "confirmed" && status !== "pending") {
+            return res.status(400).json({ success: false, message: `This booking is ${status}, so no confirmation is sent.` });
+        }
+        const result = status === "confirmed"
+            ? await sendBookingConfirmationEmail(req.params.id)
+            : await sendBookingReceivedEmail(req.params.id);
+        if (!result || result.status !== "sent") {
+            return res.status(502).json({
+                success: false,
+                message: result && result.status === "stub"
+                    ? "No email provider is configured on the server (RESEND_API_KEY missing)."
+                    : `Email could not be sent${result && result.error ? `: ${result.error}` : "."}`,
+            });
+        }
+        res.json({ success: true });
+    } catch (err) {
+        next(err);
+    }
+});
+
 // GET /api/admin/email-log - recent reminder/feedback emails the scheduler has triggered
 router.get("/email-log", async (req, res, next) => {
     try {
         const result = await pool.query(
-            `SELECT e.id, e.email_type, e.recipient, e.subject, e.status, e.created_at, e.booking_id,
+            `SELECT e.id, e.email_type, e.recipient, e.subject, e.status, e.error_message, e.created_at, e.booking_id,
                     b.booking_code
              FROM email_log e
              LEFT JOIN bookings b ON b.id = e.booking_id

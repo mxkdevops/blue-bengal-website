@@ -315,6 +315,33 @@ img {
     border-bottom: none;
 }
 
+.hours-table tr.hours-today td {
+    font-weight: 700;
+    color: var(--maroon);
+}
+
+.special-hours {
+    max-width: 560px;
+    margin: 22px auto 0;
+    padding: 16px 20px;
+    background: #fff;
+    border-left: 4px solid var(--gold);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.special-hours h3 {
+    margin: 0 0 8px;
+    font-size: 1.1rem;
+    color: var(--maroon);
+}
+
+.special-hours ul {
+    margin: 0;
+    padding-left: 18px;
+    line-height: 1.7;
+}
+
 .hours-note {
     text-align: center;
     color: var(--text-muted);

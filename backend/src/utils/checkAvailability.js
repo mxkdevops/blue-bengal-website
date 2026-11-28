@@ -1,16 +1,11 @@
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const { getHoursForDate, weekdayOf, WEEKDAY_NAMES } = require("./openingHours");
 
 function timeToMinutes(time) {
     const [h, m] = time.split(":").map(Number);
     return h * 60 + m;
 }
 
-function weekdayOf(dateStr) {
-    const [y, m, d] = dateStr.split("-").map(Number);
-    return new Date(y, m - 1, d).getDay();
-}
-
-// Checks a date/time against opening hours, slot alignment, weekly closed days,
+// Checks a date/time against that day's opening hours (weekly or special), slot alignment,
 // one-off blocked slots, and total-covers capacity for that slot. Returns null
 // if bookable, or an error message string. Shared by the guest create-booking
 // route, the guest self-modify route, and the admin booking-edit route so
@@ -21,16 +16,16 @@ function weekdayOf(dateStr) {
 // `excludeBookingId` lets an edit exclude the booking's own existing guests
 // from the capacity total, since it's about to be replaced by the new value.
 async function checkAvailability(client, settings, date, time, guests = null, excludeBookingId = null) {
-    const openingTime = settings.opening_time.slice(0, 5);
-    const closingTime = settings.closing_time.slice(0, 5);
-    const weekday = weekdayOf(date);
-
-    if (settings.closed_weekdays.includes(weekday)) {
-        return `We're closed on ${WEEKDAY_NAMES[weekday]}s. Please choose another date.`;
+    // Weekly hours, overridden by any special hours set for this exact date.
+    const hours = await getHoursForDate(client, date);
+    if (!hours.isOpen) {
+        return hours.closedMessage;
     }
+    const openingTime = hours.openTime;
+    const closingTime = hours.lastBookingTime;
 
     if (time < openingTime || time > closingTime) {
-        return `Time must be between ${openingTime} and ${closingTime}.`;
+        return `On this date, bookings can be made between ${openingTime} and ${closingTime}.`;
     }
 
     const minutesFromOpening = timeToMinutes(time) - timeToMinutes(openingTime);

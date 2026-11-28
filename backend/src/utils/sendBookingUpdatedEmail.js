@@ -1,5 +1,5 @@
 const pool = require("../db/pool");
-const { sendEmail } = require("./emailSender");
+const { sendAndLogEmail } = require("./emailSender");
 const { formatDate, formatTime } = require("./formatters");
 const { emailLayout, detailsTable, button, frontendUrl } = require("./emailTemplate");
 
@@ -36,12 +36,7 @@ async function sendBookingUpdatedEmail(bookingId) {
         `,
     });
 
-    const { status } = await sendEmail({ to: b.email, subject, body, html });
-    await pool.query(
-        `INSERT INTO email_log (booking_id, email_type, recipient, subject, body, status)
-         VALUES ($1, 'booking_update', $2, $3, $4, $5)`,
-        [bookingId, b.email, subject, body, status]
-    );
+    return sendAndLogEmail({ bookingId, emailType: "booking_update", to: b.email, subject, body, html });
 }
 
 module.exports = { sendBookingUpdatedEmail };

@@ -1,7 +1,7 @@
 const express = require("express");
 const pool = require("../db/pool");
 const adminAuth = require("../middleware/adminAuth");
-const { sendEmail } = require("../utils/emailSender");
+const { sendAndLogEmail } = require("../utils/emailSender");
 const { emailLayout, button, frontendUrl } = require("../utils/emailTemplate");
 const { todayInLondon } = require("../utils/formatters");
 
@@ -203,12 +203,7 @@ router.post("/:id/send", async (req, res, next) => {
                 `,
             });
 
-            const { status } = await sendEmail({ to: customer.email, subject, body, html });
-            await pool.query(
-                `INSERT INTO email_log (voucher_id, email_type, recipient, subject, body, status)
-                 VALUES ($1, 'voucher', $2, $3, $4, $5)`,
-                [voucher.id, customer.email, subject, body, status]
-            );
+            await sendAndLogEmail({ voucherId: voucher.id, emailType: "voucher", to: customer.email, subject, body, html });
             sentCount += 1;
         }
 
