@@ -140,6 +140,7 @@
                         <button class="chip active" data-view="cards">▤ Cards</button>
                         <button class="chip" data-view="list">☰ List</button>
                     </div>
+                    <button class="btn btn-gold print-btn" id="printBookingsBtn" title="Print the bookings shown below">🖨 Print</button>
                 </div>
 
                 <div class="booking-list-wrap" id="bookingsListWrap" hidden></div>
@@ -593,6 +594,9 @@
     <div class="modal-overlay" id="bookingModal" hidden>
         <div class="modal-card" id="bookingModalContent"></div>
     </div>
+
+    <!-- Filled just before printing; only this is visible on paper -->
+    <div id="printArea" aria-hidden="true"></div>
 
     <script src="admin.js"></script>
 </body>

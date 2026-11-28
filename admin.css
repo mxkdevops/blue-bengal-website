@@ -1301,3 +1301,97 @@ table.bookings-table {
         display: none;
     }
 }
+
+/* Printing bookings */
+.print-btn {
+    padding: 9px 18px;
+    font-size: 0.9rem;
+}
+
+#printArea {
+    display: none;
+}
+
+@media print {
+    @page {
+        margin: 12mm;
+    }
+
+    body.admin-body {
+        background: #fff !important;
+    }
+
+    body.admin-body > *:not(#printArea) {
+        display: none !important;
+    }
+
+    #printArea {
+        display: block;
+        font-family: Arial, sans-serif;
+        color: #000;
+        font-size: 11pt;
+    }
+
+    #printArea h1 {
+        font-size: 16pt;
+        margin: 0 0 2px;
+    }
+
+    #printArea .print-meta {
+        font-size: 9pt;
+        color: #444;
+        margin-bottom: 12px;
+    }
+
+    #printArea h2 {
+        font-size: 13pt;
+        margin: 16px 0 6px;
+        padding-bottom: 3px;
+        border-bottom: 2px solid #000;
+        break-after: avoid;
+    }
+
+    #printArea h2 span {
+        font-weight: normal;
+        font-size: 10pt;
+    }
+
+    #printArea table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+    #printArea th,
+    #printArea td {
+        border: 1px solid #999;
+        padding: 5px 6px;
+        text-align: left;
+        vertical-align: top;
+    }
+
+    #printArea th {
+        background: #eee !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+        font-size: 9pt;
+    }
+
+    #printArea tr {
+        break-inside: avoid;
+    }
+
+    #printArea .col-guests,
+    #printArea .col-tick {
+        text-align: center;
+        width: 1%;
+        white-space: nowrap;
+    }
+
+    #printArea .col-notes {
+        font-size: 9.5pt;
+    }
+
+    #printArea .print-status-pending {
+        font-weight: bold;
+    }
+}

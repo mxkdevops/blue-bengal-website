@@ -65,6 +65,7 @@ const els = {
     bookingsCardsWrap: document.getElementById("bookingsCardsWrap"),
     bookingsListWrap: document.getElementById("bookingsListWrap"),
     viewToggle: document.getElementById("viewToggle"),
+    printBookingsBtn: document.getElementById("printBookingsBtn"),
     datePrevBtn: document.getElementById("datePrevBtn"),
     dateNextBtn: document.getElementById("dateNextBtn"),
     dateNavLabel: document.getElementById("dateNavLabel"),
@@ -603,6 +604,95 @@ function getFilteredBookings() {
         return true;
     });
 }
+
+// --- Printing ---
+// Prints the bookings currently shown (same quick filter, date, status and
+// search), grouped by day with booking and guest totals, as a simple sheet
+// for the front of house. Cancelled and rejected bookings are left out unless
+// the status filter is set to show them.
+const QUICK_PRINT_TITLES = {
+    today: "Today",
+    tomorrow: "Tomorrow",
+    week: "This week",
+    upcoming: "Upcoming",
+    all: "All bookings",
+};
+
+function printBookings() {
+    const status = els.statusFilter.value;
+    const bookings = getFilteredBookings()
+        .filter((b) => status || (b.status !== "cancelled" && b.status !== "rejected"))
+        .sort((a, b) => (a.booking_date + a.booking_time).localeCompare(b.booking_date + b.booking_time));
+
+    if (bookings.length === 0) {
+        alert("There are no bookings to print for this view.");
+        return;
+    }
+
+    const byDate = new Map();
+    for (const b of bookings) {
+        if (!byDate.has(b.booking_date)) byDate.set(b.booking_date, []);
+        byDate.get(b.booking_date).push(b);
+    }
+
+    const covers = (list) => list.reduce((sum, b) => sum + b.guests, 0);
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const title = els.dateFilter.value
+        ? formatDate(els.dateFilter.value)
+        : QUICK_PRINT_TITLES[state.activeQuick] || "Bookings";
+    const filtersNote = [
+        status ? `status: ${status}` : "",
+        els.searchFilter.value.trim() ? `search: "${escapeHtml(els.searchFilter.value.trim())}"` : "",
+    ].filter(Boolean).join(" · ");
+
+    const days = [...byDate.entries()]
+        .map(
+            ([date, list]) => `
+        <section class="print-day">
+            <h2>${formatDate(date)} <span>— ${plural(list.length, "booking")}, ${plural(covers(list), "guest")}</span></h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Time</th><th>Name</th><th class="col-guests">Guests</th><th>Phone</th>
+                        <th>Notes</th><th>Status</th><th>Code</th><th class="col-tick">Arrived</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${list
+                        .map(
+                            (b) => `
+                    <tr>
+                        <td>${formatTime(b.booking_time)}</td>
+                        <td>${escapeHtml(b.name)}${b.customer_booking_count > 1 ? " (repeat)" : ""}</td>
+                        <td class="col-guests">${b.guests}</td>
+                        <td>${escapeHtml(b.phone)}</td>
+                        <td class="col-notes">${b.notes ? escapeHtml(b.notes) : ""}</td>
+                        <td class="print-status-${b.status}">${b.status}</td>
+                        <td>${b.booking_code}</td>
+                        <td class="col-tick">☐</td>
+                    </tr>`
+                        )
+                        .join("")}
+                </tbody>
+            </table>
+        </section>`
+        )
+        .join("");
+
+    const printArea = document.getElementById("printArea");
+    printArea.innerHTML = `
+        <h1>Blue Bengal — ${title}</h1>
+        <div class="print-meta">
+            ${plural(bookings.length, "booking")}, ${plural(covers(bookings), "guest")}
+            ${filtersNote ? ` · ${filtersNote}` : ""}
+            · printed ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}
+        </div>
+        ${days}
+    `;
+    window.print();
+}
+
+els.printBookingsBtn.addEventListener("click", printBookings);
 
 // Dispatches to whichever view mode (cards or compact list) is active —
 // call this instead of renderBookingsTable() directly after any data change.
