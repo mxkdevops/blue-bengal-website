@@ -186,7 +186,16 @@ async function apiFetch(path, options = {}) {
         throw new Error("Unauthorized");
     }
 
-    const data = await res.json();
+    let data;
+    try {
+        data = await res.json();
+    } catch (err) {
+        // e.g. an HTML error page when the server is running older code without this endpoint
+        throw new Error(
+            `The server returned an unexpected response (HTTP ${res.status}). ` +
+            "If the server code was just updated, it may need to be pulled and restarted."
+        );
+    }
     if (!res.ok || !data.success) {
         throw new Error(data.message || "Request failed.");
     }
@@ -987,9 +996,11 @@ function renderWeeklyHours() {
     if (!state.weeklyHours) {
         els.weeklyHoursEditor.innerHTML = `<p class="panel-empty">Opening hours couldn't be loaded. If the server was just updated, it may need restarting.</p>`;
         els.saveOpeningHoursBtn.disabled = true;
+        els.addSpecialHoursBtn.disabled = true;
         return;
     }
     els.saveOpeningHoursBtn.disabled = false;
+    els.addSpecialHoursBtn.disabled = false;
     const byWeekday = new Map(state.weeklyHours.map((h) => [h.weekday, h]));
     const timeField = (label, field, value, weekday) => `
         <label class="time-field"><span class="mobile-label">${label}</span>
